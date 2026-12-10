@@ -78,7 +78,7 @@ const CONFIG = {
 /* ==================================================================== */
 
 const G = 'https://graph.microsoft.com/v1.0';
-const msal = new msalBrowser.PublicClientApplication({
+const msalApp = new window.msal.PublicClientApplication({
   auth: { clientId: CONFIG.clientId, authority: 'https://login.microsoftonline.com/' + CONFIG.tenant,
           redirectUri: location.origin + location.pathname.replace(/[^/]*$/, '') },
   cache: { cacheLocation: 'localStorage' }
@@ -92,8 +92,8 @@ function toast(t, bad) { const e = $('toast'); e.textContent = t; e.className = 
 
 async function token() {
   const req = { scopes: CONFIG.scopes, account };
-  try { return (await msal.acquireTokenSilent(req)).accessToken; }
-  catch (e) { await msal.acquireTokenRedirect(req); }
+  try { return (await msalApp.acquireTokenSilent(req)).accessToken; }
+  catch (e) { await msalApp.acquireTokenRedirect(req); }
 }
 async function g(pathq, opt = {}) {
   const t = await token();
@@ -105,11 +105,11 @@ const D = `/drives/${CONFIG.driveId}`;
 const children = id => g(`${D}/items/${id}/children?$top=200&$select=id,name,folder,size,lastModifiedDateTime,webUrl&$orderby=name`).then(r => r.value);
 
 async function init() {
-  await msal.initialize();
-  const res = await msal.handleRedirectPromise();
-  account = res ? res.account : (msal.getAllAccounts()[0] || null);
+  await msalApp.initialize();
+  const res = await msalApp.handleRedirectPromise();
+  account = res ? res.account : (msalApp.getAllAccounts()[0] || null);
   if (!account) { $('login').style.display = 'block'; return; }
-  msal.setActiveAccount(account);
+  msalApp.setActiveAccount(account);
   $('who').textContent = account.username;
   $('bar').style.display = 'flex';
   try {
@@ -119,7 +119,7 @@ async function init() {
     await checkInbox();
   } catch (e) { $('list').innerHTML = '<p class="err" style="padding:14px">No pude abrir ESTUDIO PRIME: ' + e.message + '</p>'; }
 }
-$('btnLogin').onclick = () => msal.loginRedirect({ scopes: CONFIG.scopes });
+$('btnLogin').onclick = () => msalApp.loginRedirect({ scopes: CONFIG.scopes });
 
 function crumbsHtml(p, fn) {
   return p.map((c, i) => `<a href="#" data-i="${i}">${i ? ' › ' : ''}${c.name}</a>`).join('');
