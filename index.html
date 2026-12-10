@@ -35,9 +35,12 @@
   #toast { position:fixed; left:12px; right:12px; bottom:100px; background:#000c; border:1px solid var(--line); padding:10px 12px; border-radius:10px; display:none; z-index:30; }
   #login { padding:40px 20px; text-align:center; }
   .err { color:var(--bad); }
+  #zoomCtl { position:fixed; top:6px; right:8px; z-index:50; display:flex; gap:6px; }
+  #zoomCtl button { flex:none; min-width:0; padding:6px 12px; font-size:14px; background:#2c3b4b; color:var(--txt); }
 </style>
 </head>
 <body>
+<div id="zoomCtl"><button id="zMinus">A−</button><button id="zPlus">A+</button></div>
 <header>
   <span id="who"></span>
   <h1>Estudio Prime Archivos</h1>
@@ -220,6 +223,16 @@ $('mOk').onclick = async () => {
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 init();
+</script>
+<script>
+(function(){
+  var Z=0.8;
+  try{ var v=parseFloat(localStorage.getItem('ep_zoom')); if(v>=0.5&&v<=1.6) Z=v; }catch(e){}
+  function apply(){ document.documentElement.style.zoom=Z; try{localStorage.setItem('ep_zoom',String(Z));}catch(e){} }
+  apply();
+  document.getElementById('zMinus').onclick=function(){ Z=Math.max(0.5,Math.round((Z-0.1)*10)/10); apply(); };
+  document.getElementById('zPlus').onclick=function(){ Z=Math.min(1.6,Math.round((Z+0.1)*10)/10); apply(); };
+})();
 </script>
 </body>
 </html>
