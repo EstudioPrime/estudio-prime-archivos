@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101820">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<title>Estudio Prime Archivos</title>
+<style>
+  :root { --bg:#101820; --card:#1b2733; --line:#2c3b4b; --txt:#e9eef3; --mut:#93a3b3; --acc:#3aa0ff; --ok:#2ecc71; --bad:#ff6b6b; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin:0; background:var(--bg); color:var(--txt); font:16px/1.4 system-ui, sans-serif; padding-bottom:110px; }
+  header { position:sticky; top:0; background:var(--bg); padding:12px 14px 8px; border-bottom:1px solid var(--line); z-index:5; }
+  h1 { font-size:18px; margin:0 0 6px; }
+  #crumbs { color:var(--mut); font-size:14px; overflow-x:auto; white-space:nowrap; }
+  #crumbs a { color:var(--acc); text-decoration:none; padding:4px 2px; }
+  #who { float:right; font-size:12px; color:var(--mut); }
+  .banner { margin:10px 14px; padding:10px 12px; background:#143a22; border:1px solid var(--ok); border-radius:10px; font-size:14px; }
+  .list { padding:6px 10px; }
+  .row { display:flex; align-items:center; gap:10px; padding:12px 6px; border-bottom:1px solid var(--line); }
+  .row .ico { font-size:22px; width:28px; text-align:center; }
+  .row .name { flex:1; word-break:break-word; }
+  .row .sub { color:var(--mut); font-size:12px; }
+  .row input[type=checkbox] { width:22px; height:22px; }
+  .bar { position:fixed; left:0; right:0; bottom:0; background:var(--card); border-top:1px solid var(--line); padding:10px 10px calc(10px + env(safe-area-inset-bottom)); display:flex; gap:8px; flex-wrap:wrap; z-index:6; }
+  button { background:var(--acc); color:#001; border:0; border-radius:10px; padding:12px 14px; font-size:15px; font-weight:600; flex:1; min-width:96px; }
+  button.sec { background:#2c3b4b; color:var(--txt); }
+  button:disabled { opacity:.4; }
+  #modal { position:fixed; inset:0; background:rgba(0,0,0,.75); display:none; z-index:20; }
+  #modal .sheet { position:absolute; left:0; right:0; bottom:0; top:8%; background:var(--bg); border-radius:16px 16px 0 0; display:flex; flex-direction:column; }
+  #modal .head { padding:14px; border-bottom:1px solid var(--line); font-weight:700; }
+  #modal .body { flex:1; overflow:auto; }
+  #modal .foot { padding:10px; border-top:1px solid var(--line); display:flex; gap:8px; }
+  #toast { position:fixed; left:12px; right:12px; bottom:100px; background:#000c; border:1px solid var(--line); padding:10px 12px; border-radius:10px; display:none; z-index:30; }
+  #login { padding:40px 20px; text-align:center; }
+  .err { color:var(--bad); }
+</style>
+</head>
+<body>
+<header>
+  <span id="who"></span>
+  <h1>Estudio Prime Archivos</h1>
+  <div id="crumbs"></div>
+</header>
+<div id="inboxBanner" class="banner" style="display:none"></div>
+<div id="login" style="display:none">
+  <p>Inicia sesión con la cuenta del estudio (gestion@).</p>
+  <button id="btnLogin">Iniciar sesión</button>
+</div>
+<div id="list" class="list"></div>
+<div class="bar" id="bar" style="display:none">
+  <button id="btnUp">⬆ Subir aquí</button>
+  <button id="btnNew" class="sec">📁 Nueva carpeta</button>
+  <button id="btnMove" class="sec" disabled>↪ Mover</button>
+</div>
+<input type="file" id="picker" multiple hidden>
+<div id="modal">
+  <div class="sheet">
+    <div class="head" id="mTitle">Elegir carpeta destino</div>
+    <div id="mCrumbs" style="padding:8px 14px;color:var(--mut);font-size:14px"></div>
+    <div class="body" id="mList"></div>
+    <div class="foot"><button class="sec" id="mCancel">Cancelar</button><button id="mOk">Mover aquí</button></div>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@3.28.1/lib/msal-browser.min.js"></script>
+<script>
+/* ===== CONFIGURACIÓN (se completa al registrar la app en Entra) ===== */
+const CONFIG = {
+  clientId: 'PEGAR-AQUI-EL-ID-DE-APLICACION',
+  tenant: 'estudioprimelegal.com',
+  driveId: 'b!_S-eENIzAU2oEP1YOd01Zk8HG2Gp9ZZBtO4hSnbeHcHsKrRJyj5jQ7c2lURZBoYt',
+  rootPath: 'ESTUDIO PRIME',            // la app nunca sale de esta carpeta
+  scopes: ['Files.ReadWrite.All']
+};
+/* ==================================================================== */
+
+const G = 'https://graph.microsoft.com/v1.0';
+const msal = new msalBrowser.PublicClientApplication({
+  auth: { clientId: CONFIG.clientId, authority: 'https://login.microsoftonline.com/' + CONFIG.tenant,
+          redirectUri: location.origin + location.pathname.replace(/[^/]*$/, '') },
+  cache: { cacheLocation: 'localStorage' }
+});
+const $ = id => document.getElementById(id);
+let account = null, rootId = null, path = [];   // path: [{id,name}] desde la raíz
+let selected = new Set(), items = [];
+let moveSrc = [], mPath = [];
+
+function toast(t, bad) { const e = $('toast'); e.textContent = t; e.className = bad ? 'err' : ''; e.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => e.style.display = 'none', 3500); }
+
+async function token() {
+  const req = { scopes: CONFIG.scopes, account };
+  try { return (await msal.acquireTokenSilent(req)).accessToken; }
+  catch (e) { await msal.acquireTokenRedirect(req); }
+}
+async function g(pathq, opt = {}) {
+  const t = await token();
+  const r = await fetch(G + pathq, { ...opt, headers: { Authorization: 'Bearer ' + t, ...(opt.json ? { 'Content-Type': 'application/json' } : {}), ...(opt.headers || {}) }, body: opt.json ? JSON.stringify(opt.json) : opt.body });
+  if (!r.ok) { let m = r.status + ''; try { m = (await r.json()).error.message; } catch (_) {} throw new Error(m); }
+  return r.status === 204 ? null : r.json();
+}
+const D = `/drives/${CONFIG.driveId}`;
+const children = id => g(`${D}/items/${id}/children?$top=200&$select=id,name,folder,size,lastModifiedDateTime,webUrl&$orderby=name`).then(r => r.value);
+
+async function init() {
+  await msal.initialize();
+  const res = await msal.handleRedirectPromise();
+  account = res ? res.account : (msal.getAllAccounts()[0] || null);
+  if (!account) { $('login').style.display = 'block'; return; }
+  msal.setActiveAccount(account);
+  $('who').textContent = account.username;
+  $('bar').style.display = 'flex';
+  try {
+    const root = await g(`${D}/root:/${encodeURI(CONFIG.rootPath)}`);
+    rootId = root.id; path = [{ id: rootId, name: CONFIG.rootPath }];
+    await show();
+    await checkInbox();
+  } catch (e) { $('list').innerHTML = '<p class="err" style="padding:14px">No pude abrir ESTUDIO PRIME: ' + e.message + '</p>'; }
+}
+$('btnLogin').onclick = () => msal.loginRedirect({ scopes: CONFIG.scopes });
+
+function crumbsHtml(p, fn) {
+  return p.map((c, i) => `<a href="#" data-i="${i}">${i ? ' › ' : ''}${c.name}</a>`).join('');
+}
+async function show() {
+  const cur = path[path.length - 1];
+  $('crumbs').innerHTML = crumbsHtml(path);
+  $('crumbs').querySelectorAll('a').forEach(a => a.onclick = ev => { ev.preventDefault(); path = path.slice(0, +a.dataset.i + 1); selected.clear(); show(); });
+  $('list').innerHTML = '<p style="padding:14px;color:var(--mut)">Cargando…</p>';
+  items = await children(cur.id);
+  renderList();
+}
+function renderList() {
+  $('list').innerHTML = items.length ? '' : '<p style="padding:14px;color:var(--mut)">Carpeta vacía</p>';
+  items.forEach(it => {
+    const row = document.createElement('div'); row.className = 'row';
+    const sz = it.folder ? it.folder.childCount + ' elem.' : fmt(it.size);
+    row.innerHTML = `<input type="checkbox" ${selected.has(it.id) ? 'checked' : ''}><div class="ico">${it.folder ? '📁' : '📄'}</div><div class="name">${esc(it.name)}<div class="sub">${sz} · ${it.lastModifiedDateTime.slice(0, 10).split('-').reverse().join('-')}</div></div>`;
+    row.querySelector('input').onchange = e => { e.target.checked ? selected.add(it.id) : selected.delete(it.id); $('btnMove').disabled = !selected.size; };
+    row.querySelector('.name').onclick = () => { if (it.folder) { path.push({ id: it.id, name: it.name }); selected.clear(); $('btnMove').disabled = true; show(); } else window.open(it.webUrl, '_blank'); };
+    $('list').appendChild(row);
+  });
+  $('btnMove').disabled = !selected.size;
+}
+const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const fmt = n => n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1e3)) + ' KB';
+
+/* Nueva carpeta */
+$('btnNew').onclick = async () => {
+  const name = (prompt('Nombre de la nueva carpeta:') || '').trim();
+  if (!name) return;
+  try { await g(`${D}/items/${path[path.length - 1].id}/children`, { method: 'POST', json: { name, folder: {}, '@microsoft.graph.conflictBehavior': 'fail' } }); toast('Carpeta creada'); show(); }
+  catch (e) { toast('No se creó: ' + e.message, true); }
+};
+
+/* Subir (sin duplicados: si existe, falla y avisa) */
+async function upload(file, parentId) {
+  const url = `${D}/items/${parentId}:/${encodeURIComponent(file.name)}:/content?@microsoft.graph.conflictBehavior=fail`;
+  if (file.size <= 4 * 1024 * 1024) { await g(url, { method: 'PUT', body: file, headers: { 'Content-Type': file.type || 'application/octet-stream' } }); return; }
+  const s = await g(`${D}/items/${parentId}:/${encodeURIComponent(file.name)}:/createUploadSession`, { method: 'POST', json: { item: { '@microsoft.graph.conflictBehavior': 'fail' } } });
+  const CH = 5 * 320 * 1024; let pos = 0;
+  while (pos < file.size) {
+    const end = Math.min(pos + CH, file.size);
+    const r = await fetch(s.uploadUrl, { method: 'PUT', headers: { 'Content-Range': `bytes ${pos}-${end - 1}/${file.size}` }, body: file.slice(pos, end) });
+    if (!r.ok && r.status !== 202) throw new Error('subida ' + r.status);
+    pos = end;
+  }
+}
+$('btnUp').onclick = () => $('picker').click();
+$('picker').onchange = async e => {
+  const files = [...e.target.files]; e.target.value = '';
+  for (const f of files) { try { toast('Subiendo ' + f.name + '…'); await upload(f, path[path.length - 1].id); } catch (er) { toast(f.name + ': ' + er.message, true); await sleep(2500); } }
+  toast('Listo'); show();
+};
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+/* Archivos recibidos desde "Compartir" (WhatsApp) */
+function idb() { return new Promise((res, rej) => { const r = indexedDB.open('ep-inbox', 1); r.onupgradeneeded = () => r.result.createObjectStore('files', { autoIncrement: true }); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+async function inboxAll() { const db = await idb(); return new Promise(res => { const out = []; const q = db.transaction('files').objectStore('files').openCursor(); q.onsuccess = () => { const c = q.result; if (c) { out.push({ key: c.key, ...c.value }); c.continue(); } else res(out); }; }); }
+async function inboxDel(keys) { const db = await idb(); const tx = db.transaction('files', 'readwrite'); keys.forEach(k => tx.objectStore('files').delete(k)); return new Promise(r => tx.oncomplete = r); }
+async function checkInbox() {
+  const list = await inboxAll(); const b = $('inboxBanner');
+  if (!list.length) { b.style.display = 'none'; return; }
+  b.style.display = 'block';
+  b.innerHTML = `📥 ${list.length} archivo(s) recibido(s): <b>${list.map(f => esc(f.name)).join(', ')}</b><br>Entra a la carpeta destino y toca: <button id="btnPut" style="margin-top:8px">Guardar aquí</button> <button id="btnDrop" class="sec" style="margin-top:8px">Descartar</button>`;
+  $('btnPut').onclick = async () => {
+    const done = [];
+    for (const f of list) { try { toast('Guardando ' + f.name + '…'); await upload(new File([f.blob], f.name, { type: f.type }), path[path.length - 1].id); done.push(f.key); } catch (er) { toast(f.name + ': ' + er.message, true); await sleep(2500); } }
+    await inboxDel(done); toast('Guardado en ' + path[path.length - 1].name); checkInbox(); show();
+  };
+  $('btnDrop').onclick = async () => { if (confirm('¿Descartar los archivos recibidos? No se subirán.')) { await inboxDel(list.map(f => f.key)); checkInbox(); } };
+}
+
+/* Mover: selector de carpeta destino dentro de ESTUDIO PRIME */
+$('btnMove').onclick = async () => { moveSrc = [...selected]; mPath = [path[0]]; $('modal').style.display = 'block'; mShow(); };
+$('mCancel').onclick = () => $('modal').style.display = 'none';
+async function mShow() {
+  $('mCrumbs').innerHTML = crumbsHtml(mPath);
+  $('mCrumbs').querySelectorAll('a').forEach(a => a.onclick = ev => { ev.preventDefault(); mPath = mPath.slice(0, +a.dataset.i + 1); mShow(); });
+  $('mList').innerHTML = '<p style="padding:14px;color:var(--mut)">Cargando…</p>';
+  const ch = (await children(mPath[mPath.length - 1].id)).filter(c => c.folder && !moveSrc.includes(c.id));
+  $('mList').innerHTML = ch.length ? '' : '<p style="padding:14px;color:var(--mut)">Sin subcarpetas aquí</p>';
+  ch.forEach(c => { const r = document.createElement('div'); r.className = 'row'; r.innerHTML = `<div class="ico">📁</div><div class="name">${esc(c.name)}</div>`; r.onclick = () => { mPath.push({ id: c.id, name: c.name }); mShow(); }; $('mList').appendChild(r); });
+}
+$('mOk').onclick = async () => {
+  const dest = mPath[mPath.length - 1]; let ok = 0;
+  for (const id of moveSrc) {
+    try { await g(`${D}/items/${id}`, { method: 'PATCH', json: { parentReference: { id: dest.id }, '@microsoft.graph.conflictBehavior': 'fail' } }); ok++; }
+    catch (e) { const n = (items.find(i => i.id === id) || {}).name || id; toast(n + ': ' + e.message, true); await sleep(2500); }
+  }
+  $('modal').style.display = 'none'; selected.clear(); toast(ok + ' movido(s) a ' + dest.name); show();
+};
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+init();
+</script>
+</body>
+</html>
