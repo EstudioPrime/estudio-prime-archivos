@@ -109,6 +109,11 @@ async function init() {
   const res = await msalApp.handleRedirectPromise();
   account = res ? res.account : (msalApp.getAllAccounts()[0] || null);
   if (!account) { $('login').style.display = 'block'; return; }
+  if ((account.username || '').toLowerCase() !== 'gestion@estudioprimelegal.com') {
+    $('list').innerHTML = '<div style="padding:18px"><p class="err">Entraste con ' + account.username + '. Esta app debe usarse solo con gestion@estudioprimelegal.com.</p><button class="btn" id="btnSwitch" style="margin-top:12px">Cambiar de cuenta</button></div>';
+    $('btnSwitch').onclick = () => msalApp.logoutRedirect({ account, postLogoutRedirectUri: location.origin + location.pathname });
+    return;
+  }
   msalApp.setActiveAccount(account);
   $('who').textContent = account.username;
   $('bar').style.display = 'flex';
@@ -119,7 +124,7 @@ async function init() {
     await checkInbox();
   } catch (e) { $('list').innerHTML = '<p class="err" style="padding:14px">No pude abrir ESTUDIO PRIME: ' + e.message + '</p>'; }
 }
-$('btnLogin').onclick = () => msalApp.loginRedirect({ scopes: CONFIG.scopes });
+$('btnLogin').onclick = () => msalApp.loginRedirect({ scopes: CONFIG.scopes, prompt: 'select_account', loginHint: 'gestion@estudioprimelegal.com' });
 
 function crumbsHtml(p, fn) {
   return p.map((c, i) => `<a href="#" data-i="${i}">${i ? ' › ' : ''}${c.name}</a>`).join('');
