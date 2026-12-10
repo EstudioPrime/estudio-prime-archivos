@@ -1,5 +1,5 @@
 // Service worker: cache de la app + recepción de archivos desde "Compartir" (WhatsApp, etc.)
-const CACHE = 'ep-archivos-v1';
+const CACHE = 'ep-archivos-v2';
 const ASSETS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
@@ -42,5 +42,5 @@ self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
   // Nunca cachear Graph ni login de Microsoft
   if (url.hostname.includes('graph.microsoft.com') || url.hostname.includes('login.microsoftonline.com')) return;
-  e.respondWith(caches.match(e.request).then(hit => hit || fetch(e.request)));
+  e.respondWith(fetch(e.request).then(r => { const cp = r.clone(); caches.open(CACHE).then(c => c.put(e.request, cp)); return r; }).catch(() => caches.match(e.request)));
 });
