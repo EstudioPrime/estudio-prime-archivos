@@ -367,7 +367,7 @@ async function bgFull(it) {                                      // ya con la p�
   try {
     const r = await fetch(await dlUrl(it)); if (!r.ok) return;
     await offPut(it, new Uint8Array(await r.arrayBuffer()), 0);
-    if (V.open && V.it && V.it.id === it.id) $('vInfo').textContent = V.n + ' pág. · ✓ guardado en el celular';
+    if (V.open && V.it && V.it.id === it.id) $('vInfo').textContent = 'pág. ' + (V.cur || 1) + ' de ' + V.n + ' · ✓ guardado en el celular';
   } catch (_) {}
 }
 async function openViewer(it) {
@@ -406,7 +406,7 @@ async function buildPages(my, fromCache) {
   if (V.io) V.io.disconnect();
   V.io = new IntersectionObserver(es => es.forEach(e => { const pg = V.pages[+e.target.dataset.p - 1]; if (pg) e.isIntersecting ? renderPage(pg, my) : freePage(pg); }), { root: body, rootMargin: '900px 0px' });
   V.pages.forEach(p => V.io.observe(p.el));
-  $('vInfo').textContent = V.n + ' pág.' + (fromCache ? ' · ✓ guardado en el celular' : '');
+  $('vInfo').textContent = 'pág. 1 de ' + V.n + (fromCache ? ' · ✓ guardado en el celular' : '');
 }
 async function renderPage(pg, my) {
   if (pg.rendered || pg.busy) return; pg.busy = true;
@@ -448,6 +448,15 @@ function closeViewer(fromPop) {
   if (!fromPop) history.back();
   renderList();
 }
+let scT = 0;
+$('vBody').addEventListener('scroll', () => {                    // contador "pág. X de N"
+  if (scT || !V.pages.length) return;
+  scT = requestAnimationFrame(() => {
+    scT = 0; const bd = $('vBody'), ref = bd.scrollTop + bd.clientHeight / 3; let cur = 1;
+    for (const p of V.pages) { if (p.el.offsetTop - bd.offsetTop <= ref) cur = p.n; else break; }
+    V.cur = cur; $('vInfo').textContent = 'pág. ' + cur + ' de ' + V.n + (isCached(V.it) ? ' · ✓ guardado en el celular' : '');
+  });
+}, { passive: true });
 window.addEventListener('popstate', () => closeViewer(true));
 $('vBack').onclick = () => closeViewer(false);
 $('vMinus').onclick = () => setZoom(Math.max(1, +(V.zoom - 0.5).toFixed(1)));

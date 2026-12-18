@@ -1,5 +1,5 @@
 // Service worker: app instantánea (cache + actualización en segundo plano) y recepción de archivos desde "Compartir"
-const CACHE = 'ep-archivos-v7';
+const CACHE = 'ep-archivos-v8';
 const ASSETS = ['./', './index.html', './app.js', './msal.js', './pdf.min.mjs', './pdf.worker.min.mjs', './manifest.json', './icon-192.png', './icon-512.png'];
 const WATCH = ['index.html', 'app.js'];       // si cambian, se avisa a la app para recargar
 
