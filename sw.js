@@ -1,9 +1,10 @@
-// Service worker: cache de la app + recepción de archivos desde "Compartir" (WhatsApp, etc.)
-const CACHE = 'ep-archivos-v2';
-const ASSETS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
+// Service worker: app instantánea (cache + actualización en segundo plano) y recepción de archivos desde "Compartir"
+const CACHE = 'ep-archivos-v3';
+const ASSETS = ['./', './index.html', './app.js', './msal.js', './manifest.json', './icon-192.png', './icon-512.png'];
+const WATCH = ['index.html', 'app.js'];       // si cambian, se avisa a la app para recargar
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
@@ -17,7 +18,6 @@ function idb() {
     r.onerror = () => rej(r.error);
   });
 }
-
 async function saveShared(request) {
   const fd = await request.formData();
   const db = await idb();
@@ -30,6 +30,21 @@ async function saveShared(request) {
   return files.length;
 }
 
+async function refresh(req, c, hit) {
+  try {
+    const r = await fetch(req.url, { cache: 'no-cache' });
+    if (!r.ok) return;
+    const key = new Request(req.url.split('?')[0]);
+    let changed = false;
+    if (hit && WATCH.some(w => req.url.split('?')[0].endsWith(w) || req.url.split('?')[0].endsWith('/'))) {
+      const [a, b] = await Promise.all([hit.clone().text(), r.clone().text()]);
+      changed = a !== b;
+    }
+    await c.put(key, r.clone());
+    if (changed) (await self.clients.matchAll()).forEach(x => x.postMessage('nueva-version'));
+  } catch (_) { /* sin red: se queda lo guardado */ }
+}
+
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method === 'POST' && url.pathname.endsWith('/share-target')) {
@@ -39,8 +54,12 @@ self.addEventListener('fetch', e => {
     })());
     return;
   }
-  if (e.request.method !== 'GET') return;
-  // Nunca cachear Graph ni login de Microsoft
-  if (url.hostname.includes('graph.microsoft.com') || url.hostname.includes('login.microsoftonline.com')) return;
-  e.respondWith(fetch(e.request).then(r => { const cp = r.clone(); caches.open(CACHE).then(c => c.put(e.request, cp)); return r; }).catch(() => caches.match(e.request)));
+  if (e.request.method !== 'GET' || url.origin !== location.origin) return;   // Graph y login de Microsoft nunca pasan por aquí
+  e.respondWith((async () => {
+    const c = await caches.open(CACHE);
+    const hit = await c.match(e.request, { ignoreSearch: true });
+    if (hit) { e.waitUntil(refresh(e.request, c, hit)); return hit; }              // instantáneo
+    try { const r = await fetch(e.request); if (r.ok) c.put(new Request(url.origin + url.pathname), r.clone()); return r; }
+    catch (_) { return Response.error(); }
+  })());
 });
