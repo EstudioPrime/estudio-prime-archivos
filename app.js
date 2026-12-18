@@ -151,8 +151,20 @@ $('list').addEventListener('click', e => {
   const row = e.target.closest('.row'); if (!row || !e.target.closest('.name')) return;
   const it = items[+row.dataset.i];
   if (it.f >= 0) { path.push({ id: it.id, name: it.name }); selected.clear(); $('btnMove').disabled = true; show(); }
-  else window.open(it.u, '_blank');
+  else openFile(it);
 });
+/* Abrir archivo: enlace directo de descarga (sin la página pesada de SharePoint) */
+async function openFile(it) {
+  toast('Abriendo ' + it.name + '…');
+  try {
+    const r = await g(`${D}/items/${it.id}?$select=id,@microsoft.graph.downloadUrl`);
+    const url = r['@microsoft.graph.downloadUrl'];
+    if (!url) throw new Error('sin enlace');
+    const a = document.createElement('a'); a.href = url; a.download = it.name; a.rel = 'noopener';
+    document.body.appendChild(a); a.click(); a.remove();
+    $('toast').style.display = 'none';
+  } catch (e) { toast('No se pudo abrir, uso SharePoint…', true); window.open(it.u, '_blank'); }
+}
 $('crumbs').addEventListener('click', e => {
   const a = e.target.closest('a'); if (!a) return; e.preventDefault();
   path = path.slice(0, +a.dataset.i + 1); selected.clear(); show();
