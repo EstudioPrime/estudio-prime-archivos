@@ -495,10 +495,17 @@ setTimeout(() => pdfLib().catch(() => {}), 3000);              // deja listo el 
   show();
 })();
 
+const idleNow = () => !busy && !V.open && !selected.size && $('modal').style.display !== 'block';
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  navigator.serviceWorker.register('sw.js').then(reg => { reg.update().catch(() => {}); }).catch(() => {});
+  let hadCtl = !!navigator.serviceWorker.controller;           // al activarse una versión nueva, recarga (una sola vez) cuando no estés usando la app
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadCtl) { hadCtl = true; return; }
+    const tryReload = () => { if (idleNow()) { if (!sessionStorage.getItem('ep_rl')) { sessionStorage.setItem('ep_rl', '1'); location.reload(); } } else setTimeout(tryReload, 3000); };
+    tryReload();
+  });
   navigator.serviceWorker.addEventListener('message', e => {        // el SW avisa cuando bajó una versión nueva
-    if (e.data === 'nueva-version' && !busy && !V.open && !selected.size && $('modal').style.display !== 'block') location.reload();
+    if (e.data === 'nueva-version' && idleNow()) location.reload();
   });
 }
 init();
