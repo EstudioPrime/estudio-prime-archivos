@@ -79,7 +79,7 @@ async function g(p, opt = {}, retry = 1, again = 1) {
     return g(p, opt, retry - 1, again);
   }
   if (r.status === 401 && again) { tk = null; tkExp = 0; return g(p, opt, retry, 0); }
-  if (!r.ok) { let m = r.status + ''; try { m = (await r.json()).error.message; } catch (_) {} const er = new Error(m); er.status = r.status; throw er; }
+  if (!r.ok) { let m = r.status + ''; try { m = (await r.json()).error.message; } catch (_) {} if (r.status === 409) m = 'Ya existe un elemento con ese nombre en esa carpeta'; const er = new Error(m); er.status = r.status; throw er; }
   return r.status === 204 ? null : r.json();
 }
 
