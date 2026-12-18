@@ -182,7 +182,7 @@ async function upload(file, parentId) {                      // sin duplicados: 
   while (pos < file.size) {
     const end = Math.min(pos + CH, file.size);
     const r = await fetch(s.uploadUrl, { method: 'PUT', headers: { 'Content-Range': `bytes ${pos}-${end - 1}/${file.size}` }, body: file.slice(pos, end) });
-    if (!r.ok && r.status !== 202) throw new Error('subida ' + r.status);
+    if (!r.ok && r.status !== 202) throw new Error(r.status === 401 || r.status === 403 ? 'supera 240 MB: súbelo desde la app OneDrive o divídelo' : 'subida ' + r.status);
     pos = end;
   }
 }
