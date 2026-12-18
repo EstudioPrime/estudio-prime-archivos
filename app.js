@@ -359,8 +359,29 @@ async function loadRemote(lib, it) {
   const first = await get(0, 262144);
   if (first.all) { offPut(it, first.all.slice(), 0); return lib.getDocument({ data: first.all }).promise; }
   const tr = new lib.PDFDataRangeTransport(it.size, first);
-  tr.requestDataRange = (b, e) => { get(b, Math.min(e, it.size)).then(d => { if (!d.all) tr.onDataRange(b, d); }).catch(() => {}); };
+  tr.requestDataRange = (b, e) => {
+    get(b, Math.min(e, it.size)).then(d => { if (d.all) { offPut(it, d.all.slice(), 0); tr.onDataRange(0, d.all); } else tr.onDataRange(b, d); })
+      .catch(() => recoverFull(it));                             // si los trozos fallan: baja el archivo entero y sigue
+  };
   return lib.getDocument({ range: tr, length: it.size, disableAutoFetch: true, disableStream: true }).promise;
+}
+let recovering = null;
+async function recoverFull(it) {                                 // respaldo: el servidor no dio trozos -> descarga completa y reemplaza el documento abierto
+  if (recovering) return recovering;
+  const my = V.token;
+  recovering = (async () => {
+    try {
+      const r = await fetch(await dlUrl(it)); if (!r.ok) throw new Error('descarga ' + r.status);
+      const bytes = new Uint8Array(await r.arrayBuffer());
+      await offPut(it, bytes.slice(), 0);
+      if (!V.open || my !== V.token || !V.it || V.it.id !== it.id) return;
+      const lib = await pdfLib(); const old = V.doc;
+      V.doc = await lib.getDocument({ data: bytes }).promise; if (old) old.destroy().catch(() => {});
+      await buildPages(my, true);
+    } catch (e) { if (V.open && my === V.token) { closeViewer(false); downloadFallback(it); } }
+    finally { recovering = null; }
+  })();
+  return recovering;
 }
 async function bgFull(it) {                                      // ya con la página 1 a la vista, guarda el archivo completo para la próxima vez
   if (isCached(it) || it.size > 60e6) return;
