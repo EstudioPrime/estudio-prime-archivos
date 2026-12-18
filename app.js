@@ -313,8 +313,11 @@ async function offPut(it, bytes, pin) {
 
 /* ---------- descarga y visor ---------- */
 async function dlUrl(it) {
-  const r = await g(`${D}/items/${it.id}?$select=id,@microsoft.graph.downloadUrl`);
-  const u = r['@microsoft.graph.downloadUrl']; if (!u) throw new Error('sin enlace'); return u;
+  let u = null;
+  try { u = (await g(`${D}/items/${it.id}?$select=id,@microsoft.graph.downloadUrl`))['@microsoft.graph.downloadUrl']; } catch (_) {}
+  if (!u) { try { u = (await g(`${D}/items/${it.id}`))['@microsoft.graph.downloadUrl']; } catch (_) {} }
+  if (!u) { try { u = (await g(`${D}/items/${it.id}?$select=id,name,size,file,@microsoft.graph.downloadUrl`))['@microsoft.graph.downloadUrl']; } catch (_) {} }
+  if (!u) throw new Error('sin enlace'); return u;
 }
 function downloadAnchor(url, name) { const a = document.createElement('a'); a.href = url; a.download = name; a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove(); }
 async function downloadFallback(it) {
