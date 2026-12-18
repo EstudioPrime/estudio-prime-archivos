@@ -62,18 +62,23 @@ async function token() {
   tkP = (async () => {
     const req = { scopes: CONFIG.scopes, account };
     try { const r = await msalApp.acquireTokenSilent(req); tk = r.accessToken; tkExp = r.expiresOn ? +new Date(r.expiresOn) : Date.now() + 3e6; return tk; }
-    catch (e) { await msalApp.acquireTokenRedirect(req); return new Promise(() => {}); }
+    catch (e) {
+      const need = e && (e.name === 'InteractionRequiredAuthError' || /interaction_required|login_required|consent_required|no_tokens_found|no_account|invalid_grant/i.test((e.errorCode || '') + ' ' + (e.message || '')));
+      if (need && navigator.onLine !== false) { await msalApp.acquireTokenRedirect(req); return new Promise(() => {}); }
+      throw new Error('Sin conexión con Microsoft');
+    }
     finally { tkP = null; }
   })();
   return tkP;
 }
-async function g(p, opt = {}, retry = 1) {
+async function g(p, opt = {}, retry = 1, again = 1) {
   const t = await token();
   const r = await fetch(G + p, { ...opt, headers: { Authorization: 'Bearer ' + t, ...(opt.json ? { 'Content-Type': 'application/json' } : {}), ...(opt.headers || {}) }, body: opt.json ? JSON.stringify(opt.json) : opt.body });
   if ((r.status === 429 || r.status === 503 || r.status === 504) && retry) {
     await sleep(Math.min(5, +r.headers.get('Retry-After') || 1) * 1000);
-    return g(p, opt, retry - 1);
+    return g(p, opt, retry - 1, again);
   }
+  if (r.status === 401 && again) { tk = null; tkExp = 0; return g(p, opt, retry, 0); }
   if (!r.ok) { let m = r.status + ''; try { m = (await r.json()).error.message; } catch (_) {} throw new Error(m); }
   return r.status === 204 ? null : r.json();
 }
@@ -261,7 +266,8 @@ function showLogin() {
 }
 async function init() {
   await msalApp.initialize();
-  const res = await msalApp.handleRedirectPromise();
+  let res = null;
+  try { res = await msalApp.handleRedirectPromise(); } catch (e) { toast('Inicio de sesión: ' + (e.message || e), true); }
   account = res ? res.account : (msalApp.getAllAccounts()[0] || null);
   if (!account) { LS.del('ep_ok'); showLogin(); return; }
   if ((account.username || '').toLowerCase() !== CONFIG.user) {
@@ -314,11 +320,13 @@ async function offPut(it, bytes, pin) {
 /* ---------- descarga y visor ---------- */
 async function dlUrl(it) {
   const K = '@microsoft.graph.downloadUrl', why = [];
-  for (const q of ['?$select=id,' + K, '', '?$select=id,name,size,file,' + K]) {
-    try { const r = await g(`${D}/items/${it.id}${q}`); if (r[K]) return r[K]; why.push(Object.keys(r).join('|')); }
-    catch (e) { why.push('E:' + e.message); }
+  const Q = ['?$select=id,' + K, '', '?$select=id,name,size,file,' + K];
+  const first = +LS.get('ep_dlq') || 0;
+  for (const n of [first, ...[0, 1, 2].filter(x => x !== first)]) {
+    try { const r = await g(`${D}/items/${it.id}${Q[n]}`); if (r[K]) { LS.set('ep_dlq', String(n)); return r[K]; } why.push(n + ':' + Object.keys(r).join('|')); }
+    catch (e) { why.push(n + ' E:' + e.message); }
   }
-  throw new Error('sin enlace v6 ' + why.join(' / ').slice(0, 160));
+  throw new Error('No se obtuvo el enlace del archivo (' + why.join(' / ').slice(0, 140) + ')');
 }
 function downloadAnchor(url, name) { const a = document.createElement('a'); a.href = url; a.download = name; a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove(); }
 async function downloadFallback(it) {
@@ -481,7 +489,7 @@ setTimeout(() => pdfLib().catch(() => {}), 3000);              // deja listo el 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
   navigator.serviceWorker.addEventListener('message', e => {        // el SW avisa cuando bajó una versión nueva
-    if (e.data === 'nueva-version' && !busy && !selected.size && $('modal').style.display !== 'block') location.reload();
+    if (e.data === 'nueva-version' && !busy && !V.open && !selected.size && $('modal').style.display !== 'block') location.reload();
   });
 }
 init();
