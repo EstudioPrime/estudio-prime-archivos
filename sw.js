@@ -1,13 +1,13 @@
 // Service worker: app instantánea (cache + actualización en segundo plano) y recepción de archivos desde "Compartir"
-const CACHE = 'ep-archivos-v3';
-const ASSETS = ['./', './index.html', './app.js', './msal.js', './manifest.json', './icon-192.png', './icon-512.png'];
+const CACHE = 'ep-archivos-v4';
+const ASSETS = ['./', './index.html', './app.js', './msal.js', './pdf.min.mjs', './pdf.worker.min.mjs', './manifest.json', './icon-192.png', './icon-512.png'];
 const WATCH = ['index.html', 'app.js'];       // si cambian, se avisa a la app para recargar
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE && k !== 'ep-pdf').map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
 function idb() {

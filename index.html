@@ -39,6 +39,14 @@
   .err { color:var(--bad); }
   #zoomCtl { position:fixed; top:6px; right:8px; z-index:50; display:flex; gap:6px; }
   #zoomCtl button { flex:none; min-width:0; padding:6px 12px; font-size:14px; background:#2c3b4b; color:var(--txt); }
+  #viewer { position:fixed; inset:0; background:#1a1a1a; z-index:60; display:none; flex-direction:column; }
+  #viewer .vh { display:flex; align-items:center; gap:6px; padding:8px; background:var(--card); border-bottom:1px solid var(--line); }
+  #viewer .vh button { flex:none; min-width:0; padding:8px 12px; }
+  #vTitle { flex:1; font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #vBody { flex:1; overflow:auto; -webkit-overflow-scrolling:touch; touch-action:pan-x pan-y pinch-zoom; }
+  #vBody canvas, #vBody .vpg { display:block; margin:8px auto; background:#fff; }
+  #vBody img { display:block; margin:8px auto; max-width:none; }
+  #vInfo { position:absolute; left:0; right:0; bottom:0; padding:6px 10px; font-size:12px; color:var(--mut); background:#000a; pointer-events:none; }
 </style>
 </head>
 <body>
@@ -58,6 +66,7 @@
   <button id="btnUp">⬆ Subir aquí</button>
   <button id="btnNew" class="sec">📁 Nueva carpeta</button>
   <button id="btnMove" class="sec" disabled>↪ Mover</button>
+  <button id="btnOff" class="sec">📥 Sin conexión</button>
 </div>
 <input type="file" id="picker" multiple hidden>
 <div id="modal">
@@ -68,6 +77,7 @@
     <div class="foot"><button class="sec" id="mCancel">Cancelar</button><button id="mOk">Mover aquí</button></div>
   </div>
 </div>
+<div id="viewer"><div class="vh"><button id="vBack" class="sec">←</button><span id="vTitle"></span><button id="vMinus" class="sec">－</button><button id="vPlus" class="sec">＋</button><button id="vDl" class="sec" title="Abrir con el visor del celular">⬇</button></div><div id="vBody"></div><div id="vInfo"></div></div>
 <div id="toast"></div>
 
 <script>

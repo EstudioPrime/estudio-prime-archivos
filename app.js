@@ -30,7 +30,7 @@ function clearCache() {
 
 /* ---------- caché de listados: memoria + disco (últimas 25 carpetas visitadas) ---------- */
 const mem = new Map();                        // id -> { items, t }
-const slim = it => ({ id: it.id, name: it.name, f: it.folder ? (it.folder.childCount || 0) : -1, size: it.size || 0, d: (it.lastModifiedDateTime || '').slice(0, 10), u: it.webUrl });
+const slim = it => ({ id: it.id, name: it.name, f: it.folder ? (it.folder.childCount || 0) : -1, size: it.size || 0, d: (it.lastModifiedDateTime || '').slice(0, 10), m: it.lastModifiedDateTime || '', u: it.webUrl });
 const sortItems = a => a.sort((x, y) => coll.compare(x.name, y.name));
 function cget(id) {
   if (mem.has(id)) return mem.get(id);
@@ -138,7 +138,7 @@ function renderList() {
   const L = $('list');
   if (!items.length) { L.innerHTML = '<p style="padding:14px;color:var(--mut)">Carpeta vacía</p>'; $('btnMove').disabled = true; return; }
   L.innerHTML = items.map((it, i) =>
-    `<div class="row" data-i="${i}"><input type="checkbox"${selected.has(it.id) ? ' checked' : ''}><div class="ico">${it.f >= 0 ? '📁' : '📄'}</div><div class="name">${esc(it.name)}<div class="sub">${it.f >= 0 ? it.f + ' elem.' : fmt(it.size)} · ${it.d.split('-').reverse().join('-')}</div></div></div>`).join('');
+    `<div class="row" data-i="${i}"><input type="checkbox"${selected.has(it.id) ? ' checked' : ''}><div class="ico">${it.f >= 0 ? '📁' : '📄'}</div><div class="name">${esc(it.name)}<div class="sub">${it.f >= 0 ? it.f + ' elem.' : fmt(it.size)} · ${it.d.split('-').reverse().join('-')}${isCached(it) ? ' · ✓ en el celular' : ''}</div></div></div>`).join('');
   $('btnMove').disabled = !selected.size;
 }
 $('list').addEventListener('change', e => {
@@ -153,22 +153,7 @@ $('list').addEventListener('click', e => {
   if (it.f >= 0) { path.push({ id: it.id, name: it.name }); selected.clear(); $('btnMove').disabled = true; show(); }
   else openFile(it);
 });
-/* Abrir archivo: enlace directo de descarga (sin la página pesada de SharePoint) */
-async function openFile(it) {
-  toast('Abriendo ' + it.name + '…');
-  try {
-    const r = await g(`${D}/items/${it.id}?$select=id,@microsoft.graph.downloadUrl`);
-    const url = r['@microsoft.graph.downloadUrl'];
-    if (!url) throw new Error('sin enlace');
-    const a = document.createElement('a'); a.href = url; a.download = it.name; a.rel = 'noopener';
-    document.body.appendChild(a); a.click(); a.remove();
-    $('toast').style.display = 'none';
-  } catch (e) { toast('No se pudo abrir, uso SharePoint…', true); window.open(it.u, '_blank'); }
-}
-$('crumbs').addEventListener('click', e => {
-  const a = e.target.closest('a'); if (!a) return; e.preventDefault();
-  path = path.slice(0, +a.dataset.i + 1); selected.clear(); show();
-});
+/* (visor y guardado sin conexión más abajo) */
 
 /* ---------- operaciones ---------- */
 let busy = 0;
@@ -300,6 +285,185 @@ async function init() {
   }
 }
 $('btnLogin').onclick = () => msalApp.loginRedirect({ scopes: CONFIG.scopes, prompt: 'select_account', loginHint: CONFIG.user });
+
+/* ---------- archivos guardados en el celular ("sin conexión") ---------- */
+const isPdf = it => /\.pdf$/i.test(it.name);
+const isImg = it => /\.(jpe?g|png|gif|webp)$/i.test(it.name);
+let OFF = {}; try { OFF = JSON.parse(LS.get('ep_off') || '{}'); } catch (_) {}
+const offSave = () => LS.set('ep_off', JSON.stringify(OFF));
+function isCached(it) { const o = OFF[it.id]; return !!o && o.m === (it.m || it.d); }
+const offReq = id => new Request(location.origin + '/ep-pdf/' + encodeURIComponent(id));
+async function offGet(id) { try { const c = await caches.open('ep-pdf'); const r = await c.match(offReq(id)); return r ? new Uint8Array(await r.arrayBuffer()) : null; } catch (_) { return null; } }
+async function offDel(id) { try { const c = await caches.open('ep-pdf'); await c.delete(offReq(id)); } catch (_) {} delete OFF[id]; offSave(); }
+async function offEvict() {                                   // lo visto sin fijar: máx. 40 archivos / 250 MB
+  const un = Object.entries(OFF).filter(([, o]) => !o.pin).sort((a, b) => a[1].t - b[1].t);
+  let tot = un.reduce((s, [, o]) => s + o.size, 0);
+  while (un.length && (un.length > 40 || tot > 250e6)) { const [id, o] = un.shift(); tot -= o.size; await offDel(id); }
+}
+async function offPut(it, bytes, pin) {
+  try {
+    const c = await caches.open('ep-pdf');
+    await c.put(offReq(it.id), new Response(bytes, { headers: { 'Content-Type': 'application/pdf' } }));
+    const old = OFF[it.id];
+    OFF[it.id] = { m: it.m || it.d, size: bytes.byteLength, name: it.name, pin: (pin || (old && old.pin)) ? 1 : 0, t: Date.now() };
+    offSave(); await offEvict();
+    if (pin && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  } catch (_) {}
+}
+
+/* ---------- descarga y visor ---------- */
+async function dlUrl(it) {
+  const r = await g(`${D}/items/${it.id}?$select=id,@microsoft.graph.downloadUrl`);
+  const u = r['@microsoft.graph.downloadUrl']; if (!u) throw new Error('sin enlace'); return u;
+}
+function downloadAnchor(url, name) { const a = document.createElement('a'); a.href = url; a.download = name; a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove(); }
+async function downloadFallback(it) {
+  toast('Abriendo ' + it.name + '…');
+  try { downloadAnchor(await dlUrl(it), it.name); $('toast').style.display = 'none'; } catch (e) { toast('No se pudo abrir: ' + e.message, true); }
+}
+let pdfP = null;
+function pdfLib() { return pdfP || (pdfP = import('./pdf.min.mjs').then(m => { m.GlobalWorkerOptions.workerSrc = new URL('./pdf.worker.min.mjs', location.href).href; return m; })); }
+
+const V = { open: false, it: null, doc: null, zoom: 1, token: 0, io: null, pages: [], ratio: 1.41, bg: false };
+const pageCssWidth = () => Math.round(Math.min($('vBody').clientWidth - 16, 900) * V.zoom);
+function openFile(it) { return (isPdf(it) || isImg(it)) ? openViewer(it) : downloadFallback(it); }
+
+async function loadRemote(lib, it) {
+  let url = await dlUrl(it);
+  const get = async (b, e) => {                                  // e exclusivo; devuelve bytes (o {all} si el servidor ignora Range)
+    for (let k = 0; k < 2; k++) {
+      const r = await fetch(url, { headers: { Range: `bytes=${b}-${e - 1}` } });
+      if (r.status === 206) return new Uint8Array(await r.arrayBuffer());
+      if (r.status === 200) return { all: new Uint8Array(await r.arrayBuffer()) };
+      if (k === 0) url = await dlUrl(it); else throw new Error('rango ' + r.status);
+    }
+  };
+  if (it.size <= 1.5e6) {                                        // chico: se baja entero (más rápido que pedir trozos)
+    const r = await fetch(url); if (!r.ok) throw new Error('descarga ' + r.status);
+    const bytes = new Uint8Array(await r.arrayBuffer());
+    offPut(it, bytes.slice(), 0);
+    return lib.getDocument({ data: bytes }).promise;
+  }
+  const first = await get(0, 262144);
+  if (first.all) { offPut(it, first.all.slice(), 0); return lib.getDocument({ data: first.all }).promise; }
+  const tr = new lib.PDFDataRangeTransport(it.size, first);
+  tr.requestDataRange = (b, e) => { get(b, Math.min(e, it.size)).then(d => { if (!d.all) tr.onDataRange(b, d); }).catch(() => {}); };
+  return lib.getDocument({ range: tr, length: it.size, disableAutoFetch: true, disableStream: true }).promise;
+}
+async function bgFull(it) {                                      // ya con la página 1 a la vista, guarda el archivo completo para la próxima vez
+  if (isCached(it) || it.size > 60e6) return;
+  try {
+    const r = await fetch(await dlUrl(it)); if (!r.ok) return;
+    await offPut(it, new Uint8Array(await r.arrayBuffer()), 0);
+    if (V.open && V.it && V.it.id === it.id) $('vInfo').textContent = V.n + ' pág. · ✓ guardado en el celular';
+  } catch (_) {}
+}
+async function openViewer(it) {
+  const my = ++V.token;
+  V.it = it; V.zoom = 1; V.bg = false; V.n = 0;
+  $('vTitle').textContent = it.name; $('vBody').innerHTML = ''; $('vInfo').textContent = 'Abriendo…';
+  $('viewer').style.display = 'flex';
+  if (!V.open) { V.open = true; history.pushState({ v: 1 }, ''); }
+  try {
+    if (isImg(it)) {
+      const url = await dlUrl(it); if (my !== V.token) return;
+      const img = new Image(); img.src = url; img.style.width = '100%'; $('vBody').appendChild(img); V.img = img; $('vInfo').textContent = ''; return;
+    }
+    const lib = await pdfLib();
+    const bytes = isCached(it) ? await offGet(it.id) : null;
+    const doc = bytes ? await lib.getDocument({ data: bytes }).promise : await loadRemote(lib, it);
+    if (my !== V.token) { doc.destroy(); return; }
+    V.doc = doc; V.img = null;
+    await buildPages(my, !!bytes);
+  } catch (e) {
+    if (my !== V.token) return;
+    closeViewer(false); downloadFallback(it);                    // respaldo: el visor del celular
+  }
+}
+async function buildPages(my, fromCache) {
+  const body = $('vBody'); body.innerHTML = '';
+  const p1 = await V.doc.getPage(1); const vp = p1.getViewport({ scale: 1 });
+  if (my !== V.token) return;
+  V.ratio = vp.height / vp.width; V.n = V.doc.numPages; V.pages = [];
+  const w = pageCssWidth();
+  for (let i = 1; i <= V.n; i++) {
+    const d = document.createElement('div'); d.className = 'vpg'; d.dataset.p = i;
+    d.style.width = w + 'px'; d.style.height = Math.round(w * V.ratio) + 'px';
+    body.appendChild(d); V.pages.push({ el: d, rendered: false, busy: false, task: null, n: i });
+  }
+  if (V.io) V.io.disconnect();
+  V.io = new IntersectionObserver(es => es.forEach(e => { const pg = V.pages[+e.target.dataset.p - 1]; if (pg) e.isIntersecting ? renderPage(pg, my) : freePage(pg); }), { root: body, rootMargin: '900px 0px' });
+  V.pages.forEach(p => V.io.observe(p.el));
+  $('vInfo').textContent = V.n + ' pág.' + (fromCache ? ' · ✓ guardado en el celular' : '');
+}
+async function renderPage(pg, my) {
+  if (pg.rendered || pg.busy) return; pg.busy = true;
+  try {
+    const page = await V.doc.getPage(pg.n); if (my !== V.token) return;
+    const w = pageCssWidth(), vp0 = page.getViewport({ scale: 1 });
+    const out = Math.min(w / vp0.width * Math.min(window.devicePixelRatio || 1, 2.5), 2400 / vp0.width);
+    const vp = page.getViewport({ scale: out });
+    const cv = document.createElement('canvas'); cv.width = Math.floor(vp.width); cv.height = Math.floor(vp.height);
+    const ch = Math.round(w * vp0.height / vp0.width);
+    cv.style.cssText = `width:${w}px;height:${ch}px;margin:0;display:block`;
+    pg.task = page.render({ canvasContext: cv.getContext('2d'), viewport: vp });
+    await pg.task.promise;
+    if (my !== V.token) return;
+    pg.el.style.width = w + 'px'; pg.el.style.height = ch + 'px';
+    pg.el.innerHTML = ''; pg.el.appendChild(cv); pg.rendered = true;
+    if (!V.bg) { V.bg = true; bgFull(V.it); }
+  } catch (_) { /* cancelado */ } finally { pg.busy = false; }
+}
+function freePage(pg) {
+  if (pg.task) { try { pg.task.cancel(); } catch (_) {} }
+  if (pg.rendered) { pg.el.innerHTML = ''; pg.rendered = false; }
+}
+function setZoom(z) {
+  V.zoom = z;
+  if (V.img) { V.img.style.width = (100 * z) + '%'; return; }
+  if (!V.doc) return;
+  const w = pageCssWidth();
+  V.pages.forEach(p => { freePage(p); p.el.style.width = w + 'px'; p.el.style.height = Math.round(w * V.ratio) + 'px'; });
+  V.io.disconnect(); V.pages.forEach(p => V.io.observe(p.el));
+}
+function closeViewer(fromPop) {
+  if (!V.open) return;
+  V.open = false; V.token++; $('viewer').style.display = 'none';
+  if (V.io) V.io.disconnect();
+  V.pages.forEach(p => { try { p.task && p.task.cancel(); } catch (_) {} });
+  if (V.doc) { V.doc.destroy().catch(() => {}); V.doc = null; }
+  $('vBody').innerHTML = ''; V.pages = []; V.img = null;
+  if (!fromPop) history.back();
+  renderList();
+}
+window.addEventListener('popstate', () => closeViewer(true));
+$('vBack').onclick = () => closeViewer(false);
+$('vMinus').onclick = () => setZoom(Math.max(1, +(V.zoom - 0.5).toFixed(1)));
+$('vPlus').onclick = () => setZoom(Math.min(3, +(V.zoom + 0.5).toFixed(1)));
+$('vDl').onclick = () => V.it && downloadFallback(V.it);
+
+/* Guardar / quitar los PDF de la carpeta abierta en el celular */
+$('btnOff').onclick = async () => {
+  const pdfs = items.filter(i => i.f < 0 && isPdf(i));
+  if (!pdfs.length) { toast('No hay PDF en esta carpeta'); return; }
+  const have = i => isCached(i) && OFF[i.id].pin;
+  const todo = pdfs.filter(i => !have(i));
+  if (!todo.length) {
+    if (confirm(`¿Quitar del celular los ${pdfs.length} PDF guardados de esta carpeta? (siguen en SharePoint)`)) { for (const i of pdfs) await offDel(i.id); renderList(); toast('Espacio liberado'); }
+    return;
+  }
+  const mb = (todo.reduce((s, i) => s + i.size, 0) / 1e6).toFixed(1);
+  if (!confirm(`¿Guardar ${todo.length} PDF (${mb} MB) de esta carpeta en el celular, para abrirlos al instante y sin internet?`)) return;
+  busy++; let n = 0, bad = 0;
+  try {
+    await pool(todo, 3, async it => {
+      try { const r = await fetch(await dlUrl(it)); if (!r.ok) throw new Error(); await offPut(it, new Uint8Array(await r.arrayBuffer()), 1); n++; } catch (_) { bad++; }
+      toast(`Guardando… ${n + bad}/${todo.length}`);
+    });
+  } finally { busy--; }
+  renderList(); toast(bad ? `Guardados ${n}, fallaron ${bad}` : `Listo: ${n} PDF guardados en el celular`, !!bad);
+};
+setTimeout(() => pdfLib().catch(() => {}), 3000);              // deja listo el visor en segundo plano
 
 /* Pintado inmediato con lo último guardado (antes de que termine el inicio de sesión) */
 (function bootFromCache() {
