@@ -79,7 +79,7 @@ async function g(p, opt = {}, retry = 1, again = 1) {
     return g(p, opt, retry - 1, again);
   }
   if (r.status === 401 && again) { tk = null; tkExp = 0; return g(p, opt, retry, 0); }
-  if (!r.ok) { let m = r.status + ''; try { m = (await r.json()).error.message; } catch (_) {} throw new Error(m); }
+  if (!r.ok) { let m = r.status + ''; try { m = (await r.json()).error.message; } catch (_) {} const er = new Error(m); er.status = r.status; throw er; }
   return r.status === 204 ? null : r.json();
 }
 
@@ -124,6 +124,7 @@ async function prefetch(list) {
 function toast(t, bad) { const e = $('toast'); e.textContent = t; e.className = bad ? 'err' : ''; e.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => e.style.display = 'none', bad ? 7000 : 3000); }
 const crumbsHtml = p => p.map((c, i) => `<a href="#" data-i="${i}">${i ? ' › ' : ''}${esc(c.name)}</a>`).join('');
 
+$('crumbs').addEventListener('click', e => { const a = e.target.closest('a'); if (!a) return; e.preventDefault(); const n = +a.dataset.i + 1; if (n >= path.length) return; path = path.slice(0, n); selected.clear(); $('btnMove').disabled = true; show(); });
 let seq = 0;
 function show() {
   const cur = path[path.length - 1], my = ++seq;
@@ -132,6 +133,7 @@ function show() {
   const first = cget(cur.id);
   if (!first) $('list').innerHTML = '<p style="padding:14px;color:var(--mut)">Cargando…</p>';
   return listSWR(cur.id, (v, isFresh, err) => {
+    if (err && err.status === 404 && path.length > 1) { mem.delete(cur.id); LS.del('ep_c_' + cur.id); path.pop(); selected.clear(); toast('Esa carpeta ya no existe; volví a la anterior', true); show(); return; }
     if (v === null) { $('list').innerHTML = '<p class="err" style="padding:14px">No se pudo cargar: ' + esc(err.message) + '</p>'; return; }
     if (err) toast('Sin conexión: muestro lo último guardado', true);
     items = v;
