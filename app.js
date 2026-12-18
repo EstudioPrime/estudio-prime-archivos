@@ -313,11 +313,12 @@ async function offPut(it, bytes, pin) {
 
 /* ---------- descarga y visor ---------- */
 async function dlUrl(it) {
-  let u = null;
-  try { u = (await g(`${D}/items/${it.id}?$select=id,@microsoft.graph.downloadUrl`))['@microsoft.graph.downloadUrl']; } catch (_) {}
-  if (!u) { try { u = (await g(`${D}/items/${it.id}`))['@microsoft.graph.downloadUrl']; } catch (_) {} }
-  if (!u) { try { u = (await g(`${D}/items/${it.id}?$select=id,name,size,file,@microsoft.graph.downloadUrl`))['@microsoft.graph.downloadUrl']; } catch (_) {} }
-  if (!u) throw new Error('sin enlace'); return u;
+  const K = '@microsoft.graph.downloadUrl', why = [];
+  for (const q of ['?$select=id,' + K, '', '?$select=id,name,size,file,' + K]) {
+    try { const r = await g(`${D}/items/${it.id}${q}`); if (r[K]) return r[K]; why.push(Object.keys(r).join('|')); }
+    catch (e) { why.push('E:' + e.message); }
+  }
+  throw new Error('sin enlace v6 ' + why.join(' / ').slice(0, 160));
 }
 function downloadAnchor(url, name) { const a = document.createElement('a'); a.href = url; a.download = name; a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove(); }
 async function downloadFallback(it) {
