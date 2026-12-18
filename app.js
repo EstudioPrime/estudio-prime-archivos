@@ -176,7 +176,7 @@ $('btnNew').onclick = async () => {
 };
 async function upload(file, parentId) {                      // sin duplicados: si existe, falla y avisa
   const url = `${D}/items/${parentId}:/${encodeURIComponent(file.name)}:/content?@microsoft.graph.conflictBehavior=fail`;
-  if (file.size <= 4 * 1024 * 1024) { await g(url, { method: 'PUT', body: file, headers: { 'Content-Type': file.type || 'application/octet-stream' } }); return; }
+  if (file.size <= 240 * 1024 * 1024) { await g(url, { method: 'PUT', body: file, headers: { 'Content-Type': file.type || 'application/octet-stream' } }); return; }
   const s = await g(`${D}/items/${parentId}:/${encodeURIComponent(file.name)}:/createUploadSession`, { method: 'POST', json: { item: { '@microsoft.graph.conflictBehavior': 'fail' } } });
   const CH = 16 * 320 * 1024; let pos = 0;                   // trozos de ~5 MB
   while (pos < file.size) {
@@ -330,10 +330,27 @@ async function dlUrl(it) {
   }
   throw new Error('No se obtuvo el enlace del archivo (' + why.join(' / ').slice(0, 140) + ')');
 }
+
+/* Descarga con respaldo: primero el enlace directo (rápido); si falla o Microsoft ya no lo da (1-abr-2027), usa /content con el token de la cuenta */
+async function dfetch(it, headers) {
+  if (LS.get('ep_src') !== 'content') {
+    try { const r = await fetch(await dlUrl(it), headers ? { headers } : undefined); if (r.ok) return r; } catch (_) {}
+  }
+  const t = await token();
+  return fetch(`${G}${D}/items/${it.id}/content`, { headers: { Authorization: 'Bearer ' + t, ...(headers || {}) } });
+}
+let _tap = 0, _tapT = 0;
+document.querySelector('header h1').addEventListener('click', () => {      // 5 toques al título: alterna "modo respaldo" (descarga con el token)
+  const n = Date.now(); _tap = n - _tapT < 1500 ? _tap + 1 : 1; _tapT = n;
+  if (_tap >= 5) { _tap = 0; const on = LS.get('ep_src') !== 'content'; on ? LS.set('ep_src', 'content') : LS.del('ep_src'); toast(on ? 'Modo respaldo ACTIVADO' : 'Modo respaldo desactivado'); }
+});
 function downloadAnchor(url, name) { const a = document.createElement('a'); a.href = url; a.download = name; a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove(); }
 async function downloadFallback(it) {
   toast('Abriendo ' + it.name + '…');
-  try { downloadAnchor(await dlUrl(it), it.name); $('toast').style.display = 'none'; } catch (e) { toast('No se pudo abrir: ' + e.message, true); }
+  try {
+    const r = await dfetch(it); if (!r.ok) throw new Error('descarga ' + r.status);
+    const u = URL.createObjectURL(await r.blob()); downloadAnchor(u, it.name); setTimeout(() => URL.revokeObjectURL(u), 60000); $('toast').style.display = 'none';
+  } catch (e) { toast('No se pudo abrir: ' + e.message, true); }
 }
 let pdfP = null;
 function pdfLib() { return pdfP || (pdfP = import('./pdf.min.mjs').then(m => { m.GlobalWorkerOptions.workerSrc = new URL('./pdf.worker.min.mjs', location.href).href; return m; })); }
@@ -343,17 +360,16 @@ const pageCssWidth = () => Math.round(Math.min($('vBody').clientWidth - 16, 900)
 function openFile(it) { return (isPdf(it) || isImg(it)) ? openViewer(it) : downloadFallback(it); }
 
 async function loadRemote(lib, it) {
-  let url = await dlUrl(it);
   const get = async (b, e) => {                                  // e exclusivo; devuelve bytes (o {all} si el servidor ignora Range)
     for (let k = 0; k < 2; k++) {
-      const r = await fetch(url, { headers: { Range: `bytes=${b}-${e - 1}` } });
+      const r = await dfetch(it, { Range: `bytes=${b}-${e - 1}` });
       if (r.status === 206) return new Uint8Array(await r.arrayBuffer());
       if (r.status === 200) return { all: new Uint8Array(await r.arrayBuffer()) };
-      if (k === 0) url = await dlUrl(it); else throw new Error('rango ' + r.status);
+      if (k === 1) throw new Error('rango ' + r.status);
     }
   };
   if (it.size <= 1.5e6) {                                        // chico: se baja entero (más rápido que pedir trozos)
-    const r = await fetch(url); if (!r.ok) throw new Error('descarga ' + r.status);
+    const r = await dfetch(it); if (!r.ok) throw new Error('descarga ' + r.status);
     const bytes = new Uint8Array(await r.arrayBuffer());
     offPut(it, bytes.slice(), 0);
     return lib.getDocument({ data: bytes }).promise;
@@ -373,7 +389,7 @@ async function recoverFull(it) {                                 // respaldo: el
   const my = V.token;
   recovering = (async () => {
     try {
-      const r = await fetch(await dlUrl(it)); if (!r.ok) throw new Error('descarga ' + r.status);
+      const r = await dfetch(it); if (!r.ok) throw new Error('descarga ' + r.status);
       const bytes = new Uint8Array(await r.arrayBuffer());
       await offPut(it, bytes.slice(), 0);
       if (!V.open || my !== V.token || !V.it || V.it.id !== it.id) return;
@@ -388,7 +404,7 @@ async function recoverFull(it) {                                 // respaldo: el
 async function bgFull(it) {                                      // ya con la página 1 a la vista, guarda el archivo completo para la próxima vez
   if (isCached(it) || it.size > 60e6) return;
   try {
-    const r = await fetch(await dlUrl(it)); if (!r.ok) return;
+    const r = await dfetch(it); if (!r.ok) return;
     await offPut(it, new Uint8Array(await r.arrayBuffer()), 0);
     if (V.open && V.it && V.it.id === it.id) $('vInfo').textContent = 'pág. ' + (V.cur || 1) + ' de ' + V.n + ' · ✓ guardado en el celular';
   } catch (_) {}
@@ -401,7 +417,8 @@ async function openViewer(it) {
   if (!V.open) { V.open = true; history.pushState({ v: 1 }, ''); }
   try {
     if (isImg(it)) {
-      const url = await dlUrl(it); if (my !== V.token) return;
+      const rr = await dfetch(it); if (!rr.ok) throw new Error('descarga ' + rr.status);
+      const url = URL.createObjectURL(await rr.blob()); if (my !== V.token) return;
       const img = new Image(); img.src = url; img.style.width = '100%'; $('vBody').appendChild(img); V.img = img; $('vInfo').textContent = ''; return;
     }
     const lib = await pdfLib();
@@ -501,7 +518,7 @@ $('btnOff').onclick = async () => {
   busy++; let n = 0, bad = 0;
   try {
     await pool(todo, 3, async it => {
-      try { const r = await fetch(await dlUrl(it)); if (!r.ok) throw new Error(); await offPut(it, new Uint8Array(await r.arrayBuffer()), 1); n++; } catch (_) { bad++; }
+      try { const r = await dfetch(it); if (!r.ok) throw new Error(); await offPut(it, new Uint8Array(await r.arrayBuffer()), 1); n++; } catch (_) { bad++; }
       toast(`Guardando… ${n + bad}/${todo.length}`);
     });
   } finally { busy--; }
